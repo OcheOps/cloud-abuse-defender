@@ -53,9 +53,14 @@ func runDetect(args []string, stdout, stderr io.Writer, now time.Time) int {
 	ec2PricingPath := fs.String("ec2-pricing", "", "versioned EC2 pricing table JSON; prices each finding's instance launches")
 	suppressionsPath := fs.String("suppressions", "", "suppression rules JSON: named indicators to ignore for named principals")
 	cf := registerCostFlags(fs)
+	format := addFormatFlag(fs)
 	addConfigFlag(fs)
 	set, ok := parseFlags(fs, args, stderr)
 	if !ok {
+		return 2
+	}
+	if !validFormat(*format) {
+		fmt.Fprintln(stderr, `-format must be "json" or "text"`)
 		return 2
 	}
 	if *path == "" {
@@ -237,7 +242,12 @@ func runDetect(args []string, stdout, stderr io.Writer, now time.Time) int {
 	}
 	// Findings are always printed; a failed delivery is reported in the
 	// output and the exit status rather than hiding the detection result.
-	if c := encode(stdout, stderr, out); c != 0 {
+	if *format == formatText {
+		if err := writeDetectText(stdout, out); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	} else if c := encode(stdout, stderr, out); c != 0 {
 		return c
 	}
 	if code != 0 {

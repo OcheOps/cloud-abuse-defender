@@ -67,9 +67,14 @@ func runHostScan(args []string, stdout, stderr io.Writer, now time.Time) int {
 	minConf := fs.Float64("min-confidence", 0, "only report findings at or above this confidence")
 	nf := registerNotifyFlags(fs)
 	evidencePath := fs.String("evidence-log", "", "append a tamper-evident record of each reported finding and each delivered alert to this file")
+	format := addFormatFlag(fs)
 	addConfigFlag(fs)
 	set, ok := parseFlags(fs, args, stderr)
 	if !ok {
+		return 2
+	}
+	if !validFormat(*format) {
+		fmt.Fprintln(stderr, `-format must be "json" or "text"`)
 		return 2
 	}
 	if *path == "" {
@@ -139,7 +144,12 @@ func runHostScan(args []string, stdout, stderr io.Writer, now time.Time) int {
 		head := evLog.Head()
 		out.EvidenceHead = &head
 	}
-	if c := encode(stdout, stderr, out); c != 0 {
+	if *format == formatText {
+		if err := writeHostText(stdout, out); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	} else if c := encode(stdout, stderr, out); c != 0 {
 		return c
 	}
 	if code != 0 {

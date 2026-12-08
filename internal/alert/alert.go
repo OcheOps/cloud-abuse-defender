@@ -132,7 +132,28 @@ func FromFinding(f detect.Finding, decision *policy.Decision, estimate *cost.Est
 const (
 	SourceCloudTrail = "cloudtrail"
 	SourceHost       = "host"
+	// SourceTest marks an alert sent only to check that delivery works.
+	SourceTest = "test"
 )
+
+// TestNote replaces Note on test alerts.
+const TestNote = "Test alert from Cloud Abuse Defender. It is not about any finding; it checks that alerts reach this channel."
+
+// Test builds an alert that checks delivery end to end. It is clearly
+// marked as a test and names no real principal.
+func Test(now time.Time) Alert {
+	return Alert{
+		Schema:      Schema,
+		GeneratedAt: now.UTC(),
+		Source:      SourceTest,
+		IncidentID:  "test",
+		Principal:   "test",
+		First:       now.UTC(),
+		Last:        now.UTC(),
+		Evidence:    []Evidence{},
+		Note:        TestNote,
+	}
+}
 
 // FromHost builds an alert for a suspicious process. The command line and
 // connection details stay in the scan output and evidence log; the alert
@@ -214,6 +235,16 @@ func contextElements(a Alert) []slackText {
 }
 
 func slackMessage(a Alert) slackPayload {
+	if a.Source == SourceTest {
+		title := "Cloud Abuse Defender: test alert"
+		return slackPayload{
+			Text: title,
+			Blocks: []slackBlock{
+				{Type: "header", Text: &slackText{Type: "plain_text", Text: title}},
+				{Type: "section", Text: &slackText{Type: "mrkdwn", Text: TestNote + "\n*Sent:* " + a.GeneratedAt.UTC().Format(time.RFC3339)}},
+			},
+		}
+	}
 	title := fmt.Sprintf("Cloud Abuse Defender: %.1f%% confidence finding", a.Confidence)
 	switch a.Update {
 	case string(VerdictEscalated):

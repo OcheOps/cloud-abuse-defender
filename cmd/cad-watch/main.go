@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -73,6 +74,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) i
 	correlate := fs.Duration("correlate", 2*time.Hour, "how long events are kept in memory so activity spanning several polls is scored together (at least -lookback)")
 	once := fs.Bool("once", false, "perform one read and exit")
 	cad := fs.String("cad", "cad", "path to cad detector executable")
+	heartbeat := fs.String("heartbeat", "", "file to write the time of the last successful poll to; monitor its age to know the watcher is alive")
 	// The remaining flags are passed through to "cad detect".
 	state := fs.String("alert-state", "", "alert de-duplication file; required with -notify")
 	notify := fs.String("notify", "", "notification format: slack or webhook")
@@ -160,6 +162,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) i
 		failed := poll(ctx, d, buffer, *region, *cad, start, now, passthrough, stdout, stderr)
 		if !failed {
 			lastSuccess = now
+			if *heartbeat != "" {
+				if err := writeHeartbeat(*heartbeat, now); err != nil {
+					fmt.Fprintf(stderr, "heartbeat: %v\n", err)
+					failed = true
+				}
+			}
 		}
 		if *once {
 			if failed {
@@ -171,6 +179,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, d deps) i
 			return 0
 		}
 	}
+}
+
+// writeHeartbeat replaces the heartbeat file in one step, so a monitor never
+// reads a half-written time.
+func writeHeartbeat(path string, at time.Time) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".cad-watch-heartbeat-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.WriteString(at.UTC().Format(time.RFC3339) + "\n")
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // poll reads one window, merges it into the buffer and runs the detector

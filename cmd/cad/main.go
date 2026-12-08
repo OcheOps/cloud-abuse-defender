@@ -44,6 +44,7 @@ Detect
                     (also the default when no command is given)
 
 Cost inputs
+  pricing-import    build an EC2 pricing table from "aws pricing get-products" output
   bedrock-queries   write CloudWatch queries for Bedrock token metrics
   bedrock-usage     convert "aws cloudwatch get-metric-data" output to a usage file
 
@@ -53,6 +54,9 @@ Evidence and approvals
   approve, reject, revoke
                     record an operator decision (never executes anything)
   keygen            create an operator signing key for signed approvals
+
+Alerts
+  notify-test       send one test alert to check that alerts reach your channel
 
 Other
   version           print version information
@@ -93,6 +97,10 @@ func run(args []string, stdout, stderr io.Writer, now time.Time) int {
 			return runPolicy(args[1:], stdout, stderr, now)
 		case "keygen":
 			return runKeygen(args[1:], stdout, stderr)
+		case "notify-test":
+			return runNotifyTest(args[1:], stdout, stderr, now)
+		case "pricing-import":
+			return runPricingImport(args[1:], stdout, stderr, now)
 		case "cloudtrail":
 			return runCloudTrail(args[1:], stdout, stderr)
 		case "detect":

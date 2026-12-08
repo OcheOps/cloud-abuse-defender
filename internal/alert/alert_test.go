@@ -344,3 +344,25 @@ func TestCloudTrailAlertShowsLinkedIdentities(t *testing.T) {
 		t.Fatalf("linked identities missing: %s", body)
 	}
 }
+
+func TestTestAlert(t *testing.T) {
+	a := Test(t0)
+	if a.Source != SourceTest || a.Note != TestNote || a.Principal != "test" {
+		t.Fatalf("unexpected test alert: %+v", a)
+	}
+	body, err := Render(FormatSlack, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg slackPayload
+	if err := json.Unmarshal(body, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.Text != "Cloud Abuse Defender: test alert" || !strings.Contains(msg.Blocks[1].Text.Text, "not about any finding") {
+		t.Fatalf("Slack test alert: %+v", msg)
+	}
+	hook, _ := Render(FormatWebhook, a)
+	if !strings.Contains(string(hook), `"source":"test"`) {
+		t.Fatalf("webhook test alert must be marked: %s", hook)
+	}
+}

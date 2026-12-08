@@ -1,0 +1,51 @@
+# systemd unit for one cad-watch per AWS region. Install:
+#   sudo cp cad-watch@.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now cad-watch@us-east-1
+# The instance name (after the @) is the region. Each region gets its own
+# state directory, alert-state file, evidence log and heartbeat.
+# See docs/deploy.md for the full setup.
+
+[Unit]
+Description=Cloud Abuse Defender CloudTrail watcher (%i)
+Documentation=https://github.com/OcheOps/cloud-abuse-defender/blob/main/docs/deploy.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cad
+Group=cad
+# CAD_WEBHOOK_URL and AWS credential settings live here, not on the command line.
+EnvironmentFile=/etc/cad/cad-watch.env
+ExecStart=/usr/local/bin/cad-watch -region %i -cad /usr/local/bin/cad \
+  -config /etc/cad/cad.json \
+  -ec2-pricing /etc/cad/ec2-pricing.json \
+  -notify slack \
+  -alert-state /var/lib/cad/%i/alert-state.json \
+  -evidence-log /var/lib/cad/%i/evidence.jsonl \
+  -heartbeat /var/lib/cad/%i/heartbeat \
+  -allow-containment
+Restart=on-failure
+RestartSec=30
+
+# /var/lib/cad/<region>, owned by the cad user, readable by it alone.
+StateDirectory=cad/%i
+StateDirectoryMode=0700
+UMask=0077
+
+# The watcher only needs to read its config, write its state directory and
+# reach the AWS and Slack APIs.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

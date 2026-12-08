@@ -196,3 +196,36 @@ func lastFindingRecords(path, kind string) (map[string]evidence.Record, error) {
 	}
 	return last, nil
 }
+
+// runNotifyTest sends one clearly marked test alert, so an operator can
+// confirm that alerts reach their channel before relying on them.
+func runNotifyTest(args []string, stdout, stderr io.Writer, now time.Time) int {
+	fs := flag.NewFlagSet("cad notify-test", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	format := fs.String("notify", "", `alert format to test: "slack" or "webhook"; required (the URL comes from $`+webhookEnv+`)`)
+	if _, ok := parseFlags(fs, args, stderr); !ok {
+		return 2
+	}
+	f, err := alert.ParseFormat(*format)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	s := alert.Sender{Format: f, Client: httpClient, URL: os.Getenv(webhookEnv)}
+	if s.URL == "" {
+		fmt.Fprintf(stderr, "$%s is not set\n", webhookEnv)
+		return 2
+	}
+	if err := s.Validate(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := s.Send(ctx, alert.Test(now)); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "Test alert delivered. Check that it arrived in the channel.")
+	return 0
+}
