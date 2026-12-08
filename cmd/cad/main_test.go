@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1290,5 +1292,193 @@ func TestRunSignedApprovals(t *testing.T) {
 	}
 	if _, code, stderr := runDetectCmd(t, "-file", incidentLog, "-require-signed-approvals"); code != 2 || !strings.Contains(stderr, "require -evidence-log") {
 		t.Fatalf("signed without log: %d %s", code, stderr)
+	}
+}
+
+func TestRunDetectTextFormat(t *testing.T) {
+	out, code, stderr := runCmd(t, "detect", "-file", incidentLog, "-ec2-pricing", exampleEC2Pricing, "-allow-containment", "-format", "text")
+	if code != 0 {
+		t.Fatalf("exit %d %s", code, stderr)
+	}
+	for _, want := range []string{"2 findings, highest confidence first.", "CONFIDENCE  DECISION", "98.6", "recommend_containment",
+		"user/ci-deploy", "evidence: cryptojacking_chain", "6 events", "1 event,", "decision: alert (threat confidence below policy minimum)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.HasPrefix(strings.TrimSpace(out), "{") {
+		t.Fatal("text format printed JSON")
+	}
+	out, _, _ = runCmd(t, "detect", "-file", trainingJob, "-format", "text", "-suppressions",
+		writeFile(t, "s.json", `{"version":"s","rules":[{"principal":"arn:aws:iam::123456789012:user/ml-platform","indicators":["gpu_instance_launch","quota_increase_request"],"reason":"r","expires":"2027-01-01T00:00:00Z"}]}`))
+	if !strings.Contains(out, "No findings.") || !strings.Contains(out, "Suppressed 2 indicator(s) on 2 event(s)") {
+		t.Fatalf("suppressed text: %s", out)
+	}
+	out, _, _ = runCmd(t, "detect", "-file", incidentLog, "-format", "text", "-notify", "slack", "-notify-dry-run")
+	if !strings.Contains(out, "Alerts: 1 dry_run, 1 skipped_below_threshold") {
+		t.Fatalf("alert summary: %s", out)
+	}
+	if _, code, stderr := runCmd(t, "detect", "-file", incidentLog, "-format", "xml"); code != 2 || !strings.Contains(stderr, "-format must be") {
+		t.Fatalf("bad format: %d %s", code, stderr)
+	}
+}
+
+func TestRunHostScanTextFormat(t *testing.T) {
+	out, code, stderr := runCmd(t, "host-scan", "-file", hostFixtures+"attack_kinsing.json", "-format", "text")
+	if code != 0 || !strings.Contains(out, "Host db-03") || !strings.Contains(out, "2 suspicious process(es).") || !strings.Contains(out, "kdevtmpfsi") {
+		t.Fatalf("host text: %d %s %s", code, out, stderr)
+	}
+	out, _, _ = runCmd(t, "host-scan", "-file", hostFixtures+"benign_web_server.json", "-format", "text")
+	if !strings.Contains(out, "no suspicious processes.") {
+		t.Fatalf("benign host text: %s", out)
+	}
+	if _, code, _ := runCmd(t, "host-scan", "-file", hostFixtures+"benign_web_server.json", "-format", "yaml"); code != 2 {
+		t.Fatal("bad host format accepted")
+	}
+}
+
+func TestRunNotifyTest(t *testing.T) {
+	fail := false
+	sent, done := hookServer(t, &fail)
+	defer done()
+	out, code, stderr := runCmd(t, "notify-test", "-notify", "slack")
+	if code != 0 || *sent != 1 || !strings.Contains(out, "Test alert delivered") {
+		t.Fatalf("notify-test: %d sent %d %s %s", code, *sent, out, stderr)
+	}
+	fail = true
+	if _, code, stderr := runCmd(t, "notify-test", "-notify", "webhook"); code != 1 || !strings.Contains(stderr, "HTTP 400") {
+		t.Fatalf("failed delivery: %d %s", code, stderr)
+	}
+	for name, tc := range map[string]struct {
+		env  string
+		args []string
+		want string
+	}{
+		"no format": {"https://example.com/hook", nil, "unknown format"},
+		"no url":    {"", []string{"-notify", "slack"}, "is not set"},
+		"http url":  {"http://example.com/SECRETTOKEN", []string{"-notify", "slack"}, "must use https"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(webhookEnv, tc.env)
+			_, code, stderr := runCmd(t, append([]string{"notify-test"}, tc.args...)...)
+			if code != 2 || !strings.Contains(stderr, tc.want) || strings.Contains(stderr, "SECRETTOKEN") {
+				t.Fatalf("exit %d, stderr %q, want %q", code, stderr, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunPricingImport(t *testing.T) {
+	item := func(region, typ, usd string) string {
+		p := map[string]any{
+			"product": map[string]any{"productFamily": "Compute Instance", "attributes": map[string]string{
+				"instanceType": typ, "regionCode": region, "operatingSystem": "Linux", "tenancy": "Shared", "preInstalledSw": "NA", "capacitystatus": "Used"}},
+			"terms": map[string]any{"OnDemand": map[string]any{"T": map[string]any{"priceDimensions": map[string]any{
+				"R": map[string]any{"unit": "Hrs", "pricePerUnit": map[string]string{"USD": usd}}}}}},
+		}
+		raw, _ := json.Marshal(p)
+		return string(raw)
+	}
+	file := func(items ...string) string {
+		raw, _ := json.Marshal(map[string]any{"PriceList": items})
+		return writeFile(t, "pl.json", string(raw))
+	}
+	east := file(item("us-east-1", "g4dn.12xlarge", "3.912"), item("us-east-1", "g5.12xlarge", "5.672"))
+	west := file(item("eu-west-1", "g5.12xlarge", "6.3"))
+	out, code, stderr := runCmd(t, "pricing-import", "-file", east, "-file", west)
+	if code != 0 || !strings.Contains(stderr, "imported 3 prices in 2 region(s)") {
+		t.Fatalf("import: %d %s", code, stderr)
+	}
+	table, err := cost.LoadEC2Pricing(strings.NewReader(out))
+	if err != nil || table.Version != "aws-ec2-2026-11-04" || table.Regions["eu-west-1"]["g5.12xlarge"] != 6.3 {
+		t.Fatalf("imported table: %+v %v", table, err)
+	}
+	// The imported table prices the quiet-mining fixture: 10 x (3.912 + 3.912 + 6.3) is not
+	// right because us-west-2 is missing, so the decision degrades instead of guessing.
+	got, _, _ := runDetectCmd(t, "-file", quietMining, "-ec2-pricing", writeFile(t, "ec2.json", out), "-allow-containment")
+	if d := got.Findings[0].Decision; d.Reason != policy.ReasonDegradedForecast {
+		t.Fatalf("missing region must degrade: %+v", d)
+	}
+	out, _, _ = runCmd(t, "pricing-import", "-file", east, "-version", "prices-q4")
+	if !strings.Contains(out, `"version": "prices-q4"`) {
+		t.Fatalf("custom version: %s", out)
+	}
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no file":      {nil, "-file is required"},
+		"missing file": {[]string{"-file", "nope.json"}, "no such file"},
+		"bad file":     {[]string{"-file", writeFile(t, "x.json", `{"x":1}`)}, "missing \"PriceList\""},
+		"no prices":    {[]string{"-file", file(item("us-east-1", "g5.xlarge", "0"))}, "no regions"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, code, stderr := runCmd(t, append([]string{"pricing-import"}, tc.args...)...)
+			if code != 2 || !strings.Contains(stderr, tc.want) {
+				t.Fatalf("exit %d, stderr %q, want %q", code, stderr, tc.want)
+			}
+		})
+	}
+}
+
+// The shipped example config must stay valid for cad detect, called the way
+// the systemd unit's cad-watch calls it (with -notify and -alert-state).
+func TestExampleConfig(t *testing.T) {
+	got, code, stderr := runDetectCmd(t, "-file", incidentLog, "-config", "../../examples/cad.example.json",
+		"-notify", "slack", "-notify-dry-run", "-alert-state", filepath.Join(t.TempDir(), "state.json"))
+	if code != 0 || len(got.Findings) != 2 || len(got.Notifications) != 2 {
+		t.Fatalf("example config: %d %s", code, stderr)
+	}
+}
+
+// A directory laid out like a synced CloudTrail bucket is read as one log.
+func TestDetectReadsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	day := filepath.Join(dir, "AWSLogs", "123456789012", "CloudTrail", "us-east-1", "2026", "11", "04")
+	os.MkdirAll(day, 0o755)
+	raw, _ := os.ReadFile(incidentLog)
+	var doc struct{ Records []json.RawMessage }
+	json.Unmarshal(raw, &doc)
+	half := len(doc.Records) / 2
+	write := func(name string, recs []json.RawMessage, gz bool) {
+		body, _ := json.Marshal(map[string]any{"Records": recs})
+		if gz {
+			var buf bytes.Buffer
+			zw := gzip.NewWriter(&buf)
+			zw.Write(body)
+			zw.Close()
+			body = buf.Bytes()
+		}
+		os.WriteFile(filepath.Join(day, name), body, 0o600)
+	}
+	write("part1.json.gz", doc.Records[:half], true)
+	write("part2.json", doc.Records[half-1:], false) // overlaps one event with part1
+	// Files the reader must ignore: digests, hidden files and other extensions.
+	os.MkdirAll(filepath.Join(dir, "AWSLogs", "123456789012", "CloudTrail-Digest"), 0o755)
+	os.WriteFile(filepath.Join(dir, "AWSLogs", "123456789012", "CloudTrail-Digest", "d.json.gz"), []byte("not a log"), 0o600)
+	os.WriteFile(filepath.Join(day, ".partial.json"), []byte("not a log"), 0o600)
+	os.WriteFile(filepath.Join(day, "notes.txt"), []byte("x"), 0o600)
+
+	fromDir, code, stderr := runDetectCmd(t, "-file", dir)
+	if code != 0 {
+		t.Fatalf("exit %d %s", code, stderr)
+	}
+	fromFile, _, _ := runDetectCmd(t, "-file", incidentLog)
+	if !reflect.DeepEqual(fromDir.Findings, fromFile.Findings) {
+		t.Fatalf("a split directory must give the same findings as the whole file:\n%+v\n%+v", fromDir.Findings, fromFile.Findings)
+	}
+	out, code, _ := runCmd(t, "cloudtrail", "-file", dir)
+	if code != 0 || !strings.Contains(out, `"events": 10`) {
+		t.Fatalf("cloudtrail over a directory must de-duplicate the overlap: %s", out)
+	}
+
+	empty := t.TempDir()
+	if _, code, stderr := runDetectCmd(t, "-file", empty); code != 2 || !strings.Contains(stderr, "contains no .json") {
+		t.Fatalf("empty directory: %d %s", code, stderr)
+	}
+	write("bad.json", nil, false)
+	os.WriteFile(filepath.Join(day, "bad.json"), []byte("{"), 0o600)
+	if _, code, stderr := runDetectCmd(t, "-file", dir); code != 2 || !strings.Contains(stderr, "bad.json") {
+		t.Fatalf("a bad file must be named: %d %s", code, stderr)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -229,5 +230,37 @@ func TestStopsWhenContextEnds(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("watcher did not stop after its context ended")
+	}
+}
+
+func TestHeartbeat(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/heartbeat"
+	h := &harness{polls: []scripted{{}, {err: errors.New("down")}, {}}}
+	if code := h.run("-heartbeat", path, "-interval", "10m"); code != 0 {
+		t.Fatal(h.stderr.String())
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Polls at +0 (ok), +10m (failed), +20m (ok): the file holds the last good poll.
+	if got := strings.TrimSpace(string(raw)); got != t0.Add(20*time.Minute).Format(time.RFC3339) {
+		t.Fatalf("heartbeat %q", got)
+	}
+	if leftovers, _ := filepath.Glob(dir + "/.cad-watch-heartbeat-*"); len(leftovers) != 0 {
+		t.Fatalf("temporary files left: %v", leftovers)
+	}
+	// A failed poll does not move the heartbeat.
+	stale := &harness{polls: []scripted{{err: errors.New("down")}}}
+	path2 := dir + "/heartbeat2"
+	stale.run("-once", "-heartbeat", path2)
+	if _, err := os.Stat(path2); !os.IsNotExist(err) {
+		t.Fatal("a failed poll must not write the heartbeat")
+	}
+	// An unwritable heartbeat makes -once fail.
+	bad := &harness{polls: []scripted{{}}}
+	if code := bad.run("-once", "-heartbeat", dir+"/missing/dir/heartbeat"); code != 1 || !strings.Contains(bad.stderr.String(), "heartbeat") {
+		t.Fatalf("unwritable heartbeat: %d %s", code, bad.stderr.String())
 	}
 }

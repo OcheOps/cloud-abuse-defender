@@ -4,7 +4,18 @@ Notable changes to this project. Versions follow [semantic versioning](https://s
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-08
+
+First release. An early prototype: weights are tuned on synthetic data only, so run it alert-only and check it against your own account first.
+
 ### Added
+- **Readable output**: `cad detect -format text` and `cad host-scan -format text` print a summary table and the evidence behind each finding.
+- **Directory input**: `cad detect -file` and `cad cloudtrail -file` accept a directory of CloudTrail files (`.json` or `.json.gz`, as written to S3), skipping digest files and de-duplicating events.
+- **Test alerts**: `cad notify-test` sends a clearly labelled test message to Slack or a webhook.
+- **AWS price import**: `cad pricing-import` builds an EC2 pricing table from `aws pricing get-products` output.
+- **Watcher heartbeat**: `cad-watch -heartbeat` writes the time of the last successful poll, for an external staleness check.
+- **Deployment files**: a ready-made config (`examples/cad.example.json`) and a hardened systemd template unit with one instance per region (`examples/deploy/`).
+- **Task guides**: the README is now a short front page; the details moved to guides in `docs/` (investigate, deploy, triage, configuration, pricing, detection, alerts, evidence and approvals, host scanning, real-account trial).
 - **EC2 cost forecasting**: `cad detect -ec2-pricing` prices each finding's successful `RunInstances` launches from a versioned table; unpriced or stale prices degrade the decision to alert-only.
 - **Created identities are followed**: activity by an IAM user is counted under the principal that created it or issued its credentials (`linked_principals`, `created_identity_activity`).
 - **New indicators**: `alternate_compute_launch` (ECS, Batch, SageMaker, Lambda) and `privilege_escalation` (`AdministratorAccess` attached); SageMaker GPU types count as GPU launches. New chain `privilege_escalation_with_new_credentials`.

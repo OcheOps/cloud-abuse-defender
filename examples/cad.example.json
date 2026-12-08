@@ -1,0 +1,9 @@
+{
+  "window": "1h",
+  "hours": 24,
+  "threshold": 100,
+  "min-confidence": 85,
+  "notify-min-confidence": 50,
+  "alert-suppress-for": "24h",
+  "max-pricing-age": "720h"
+}

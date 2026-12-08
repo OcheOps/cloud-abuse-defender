@@ -44,6 +44,7 @@ Detect
                     (also the default when no command is given)
 
 Cost inputs
+  pricing-import    build an EC2 pricing table from "aws pricing get-products" output
   bedrock-queries   write CloudWatch queries for Bedrock token metrics
   bedrock-usage     convert "aws cloudwatch get-metric-data" output to a usage file
 
@@ -53,6 +54,9 @@ Evidence and approvals
   approve, reject, revoke
                     record an operator decision (never executes anything)
   keygen            create an operator signing key for signed approvals
+
+Alerts
+  notify-test       send one test alert to check that alerts reach your channel
 
 Other
   version           print version information
@@ -93,6 +97,10 @@ func run(args []string, stdout, stderr io.Writer, now time.Time) int {
 			return runPolicy(args[1:], stdout, stderr, now)
 		case "keygen":
 			return runKeygen(args[1:], stdout, stderr)
+		case "notify-test":
+			return runNotifyTest(args[1:], stdout, stderr, now)
+		case "pricing-import":
+			return runPricingImport(args[1:], stdout, stderr, now)
 		case "cloudtrail":
 			return runCloudTrail(args[1:], stdout, stderr)
 		case "detect":
@@ -291,7 +299,7 @@ type cloudTrailOutput struct {
 func runCloudTrail(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("cad cloudtrail", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	path := fs.String("file", "", "CloudTrail log file (S3 delivery format, .json or .json.gz); required")
+	path := fs.String("file", "", "CloudTrail log file (S3 delivery format, .json or .json.gz), or a directory of them; required")
 	onlyIndicators := fs.Bool("only-indicators", false, "print only events that carry at least one indicator (summary still counts all events)")
 	if _, ok := parseFlags(fs, args, stderr); !ok {
 		return 2
@@ -300,7 +308,7 @@ func runCloudTrail(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "-file is required")
 		return 2
 	}
-	events, err := loadFile(*path, cloudtrail.Replay)
+	events, err := loadEvents(*path)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
