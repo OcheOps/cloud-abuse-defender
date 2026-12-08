@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/OcheOps/cloud-abuse-defender/internal/alert"
-	"github.com/OcheOps/cloud-abuse-defender/internal/cloudtrail"
 	"github.com/OcheOps/cloud-abuse-defender/internal/cost"
 	"github.com/OcheOps/cloud-abuse-defender/internal/detect"
 	"github.com/OcheOps/cloud-abuse-defender/internal/evidence"
@@ -44,7 +43,7 @@ type detectOutput struct {
 func runDetect(args []string, stdout, stderr io.Writer, now time.Time) int {
 	fs := flag.NewFlagSet("cad detect", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	path := fs.String("file", "", "CloudTrail log file (S3 delivery format, .json or .json.gz); required")
+	path := fs.String("file", "", "CloudTrail log file (S3 delivery format, .json or .json.gz), or a directory of them; required")
 	window := fs.Duration("window", detect.DefaultWindow, "largest gap between a principal's indicator events within one finding")
 	nf := registerNotifyFlags(fs)
 	evidencePath := fs.String("evidence-log", "", "append a tamper-evident record of each new or changed finding and each delivered alert to this file")
@@ -102,7 +101,7 @@ func runDetect(args []string, stdout, stderr io.Writer, now time.Time) int {
 	}
 	decide := est != nil || set["hourly-rate"] || ec2 != nil
 
-	events, err := loadFile(*path, cloudtrail.Replay)
+	events, err := loadEvents(*path)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2

@@ -299,7 +299,7 @@ type cloudTrailOutput struct {
 func runCloudTrail(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("cad cloudtrail", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	path := fs.String("file", "", "CloudTrail log file (S3 delivery format, .json or .json.gz); required")
+	path := fs.String("file", "", "CloudTrail log file (S3 delivery format, .json or .json.gz), or a directory of them; required")
 	onlyIndicators := fs.Bool("only-indicators", false, "print only events that carry at least one indicator (summary still counts all events)")
 	if _, ok := parseFlags(fs, args, stderr); !ok {
 		return 2
@@ -308,7 +308,7 @@ func runCloudTrail(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "-file is required")
 		return 2
 	}
-	events, err := loadFile(*path, cloudtrail.Replay)
+	events, err := loadEvents(*path)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2

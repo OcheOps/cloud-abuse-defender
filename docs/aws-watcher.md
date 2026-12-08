@@ -5,6 +5,8 @@
 `Records` envelope, and invokes the existing `cad detect` command. It never
 changes anything in AWS.
 
+For a step-by-step service setup with systemd, see [deploy.md](deploy.md).
+
 ## Build
 
 ```sh
@@ -36,6 +38,7 @@ files. Run only one watcher per state file and evidence log.
 | `-correlate` | 2h | how long events stay in memory, so activity spanning several polls is scored as one finding |
 | `-once` | off | poll once and exit; exit status 1 if the poll or the detector failed |
 | `-cad` | `cad` | path to the detector binary |
+| `-heartbeat` | off | file to write the time of the last successful poll to; alert when it gets old (see [deploy.md](deploy.md)) |
 
 These are passed through to `cad detect`: `-notify`, `-alert-state`,
 `-evidence-log`, `-usage`, `-pricing`, `-ec2-pricing`, `-suppressions`,

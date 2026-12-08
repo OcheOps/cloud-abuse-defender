@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1426,5 +1428,57 @@ func TestExampleConfig(t *testing.T) {
 		"-notify", "slack", "-notify-dry-run", "-alert-state", filepath.Join(t.TempDir(), "state.json"))
 	if code != 0 || len(got.Findings) != 2 || len(got.Notifications) != 2 {
 		t.Fatalf("example config: %d %s", code, stderr)
+	}
+}
+
+// A directory laid out like a synced CloudTrail bucket is read as one log.
+func TestDetectReadsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	day := filepath.Join(dir, "AWSLogs", "123456789012", "CloudTrail", "us-east-1", "2026", "11", "04")
+	os.MkdirAll(day, 0o755)
+	raw, _ := os.ReadFile(incidentLog)
+	var doc struct{ Records []json.RawMessage }
+	json.Unmarshal(raw, &doc)
+	half := len(doc.Records) / 2
+	write := func(name string, recs []json.RawMessage, gz bool) {
+		body, _ := json.Marshal(map[string]any{"Records": recs})
+		if gz {
+			var buf bytes.Buffer
+			zw := gzip.NewWriter(&buf)
+			zw.Write(body)
+			zw.Close()
+			body = buf.Bytes()
+		}
+		os.WriteFile(filepath.Join(day, name), body, 0o600)
+	}
+	write("part1.json.gz", doc.Records[:half], true)
+	write("part2.json", doc.Records[half-1:], false) // overlaps one event with part1
+	// Files the reader must ignore: digests, hidden files and other extensions.
+	os.MkdirAll(filepath.Join(dir, "AWSLogs", "123456789012", "CloudTrail-Digest"), 0o755)
+	os.WriteFile(filepath.Join(dir, "AWSLogs", "123456789012", "CloudTrail-Digest", "d.json.gz"), []byte("not a log"), 0o600)
+	os.WriteFile(filepath.Join(day, ".partial.json"), []byte("not a log"), 0o600)
+	os.WriteFile(filepath.Join(day, "notes.txt"), []byte("x"), 0o600)
+
+	fromDir, code, stderr := runDetectCmd(t, "-file", dir)
+	if code != 0 {
+		t.Fatalf("exit %d %s", code, stderr)
+	}
+	fromFile, _, _ := runDetectCmd(t, "-file", incidentLog)
+	if !reflect.DeepEqual(fromDir.Findings, fromFile.Findings) {
+		t.Fatalf("a split directory must give the same findings as the whole file:\n%+v\n%+v", fromDir.Findings, fromFile.Findings)
+	}
+	out, code, _ := runCmd(t, "cloudtrail", "-file", dir)
+	if code != 0 || !strings.Contains(out, `"events": 10`) {
+		t.Fatalf("cloudtrail over a directory must de-duplicate the overlap: %s", out)
+	}
+
+	empty := t.TempDir()
+	if _, code, stderr := runDetectCmd(t, "-file", empty); code != 2 || !strings.Contains(stderr, "contains no .json") {
+		t.Fatalf("empty directory: %d %s", code, stderr)
+	}
+	write("bad.json", nil, false)
+	os.WriteFile(filepath.Join(day, "bad.json"), []byte("{"), 0o600)
+	if _, code, stderr := runDetectCmd(t, "-file", dir); code != 2 || !strings.Contains(stderr, "bad.json") {
+		t.Fatalf("a bad file must be named: %d %s", code, stderr)
 	}
 }
